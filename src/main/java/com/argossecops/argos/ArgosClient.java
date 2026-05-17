@@ -7,6 +7,7 @@ import com.argossecops.argos.exception.ArgosException.*;
 import com.argossecops.argos.models.*;
 import com.argossecops.argos.util.JsonHelper;
 import com.argossecops.argos.validation.MetadataValidator;
+import com.argossecops.argos.validation.SpecValidator;
 
 import java.io.IOException;
 import java.net.URI;
@@ -31,6 +32,7 @@ public class ArgosClient implements AutoCloseable {
     private final HttpClient httpClient;
     private final CircuitBreaker circuitBreaker;
     private final RetryCalculator retryCalculator;
+    private final SpecValidator specValidator;
     
     private final List<Map<String, Object>> eventQueue = new CopyOnWriteArrayList<>();
     private final ScheduledExecutorService scheduler;
@@ -56,6 +58,7 @@ public class ArgosClient implements AutoCloseable {
                 config.isRetryJitter()
         );
 
+        this.specValidator = new SpecValidator(config.getBaseUrl(), config.getApiKey(), this.httpClient);
         this.environmentId = config.getEnvironmentId();
 
         if (!config.isSyncMode() && config.getFlushInterval().toMillis() > 0) {
@@ -83,6 +86,7 @@ public class ArgosClient implements AutoCloseable {
     }
 
     public void initialize() {
+        specValidator.initialize();
         try {
             Map<String, Object> response = request("GET", "/api/v1/me", null);
             String detectedEnvId = (String) response.get("environment_id");
@@ -438,10 +442,71 @@ public class ArgosClient implements AutoCloseable {
             }
         }
 
+        validateSpecLocally(payload, m);
+
         Map<String, Object> packet = new HashMap<>();
         packet.put("payload", payload);
         packet.put("metadata", m);
         return packet;
+    }
+
+    @SuppressWarnings("unchecked")
+    private void validateSpecLocally(Map<String, Object> payload, Map<String, String> metadata) {
+        if (this.specValidator == null) {
+            return;
+        }
+
+        String method = "";
+        String path = "";
+        String body = null;
+        Map<String, String> headers = new HashMap<>();
+        Map<String, String> query = new HashMap<>();
+
+        if (payload.get("event") instanceof Map) {
+            Map<String, Object> event = (Map<String, Object>) payload.get("event");
+            if (event.get("method") instanceof String) {
+                method = (String) event.get("method");
+            }
+            if (event.get("path") instanceof String) {
+                path = (String) event.get("path");
+            }
+        }
+
+        if (payload.get("data") instanceof Map) {
+            Map<String, Object> data = (Map<String, Object>) payload.get("data");
+            if (data.get("headers") instanceof Map) {
+                Map<String, Object> h = (Map<String, Object>) data.get("headers");
+                for (Map.Entry<String, Object> entry : h.entrySet()) {
+                    if (entry.getValue() != null) {
+                        headers.put(entry.getKey(), entry.getValue().toString());
+                    }
+                }
+            }
+            if (data.get("query") instanceof Map) {
+                Map<String, Object> q = (Map<String, Object>) data.get("query");
+                for (Map.Entry<String, Object> entry : q.entrySet()) {
+                    if (entry.getValue() != null) {
+                        query.put(entry.getKey(), entry.getValue().toString());
+                    }
+                }
+            }
+            if (data.get("body") instanceof String) {
+                body = (String) data.get("body");
+            }
+        }
+
+        if (!method.isEmpty() && !path.isEmpty()) {
+            try {
+                Map<String, Object> res = this.specValidator.validate(method, path, headers, query, body);
+                if (res != null) {
+                    metadata.put("sdk_validation", JsonHelper.toJson(res));
+                    logger.info(String.format("[Argos-SDK] Event validated locally: valid=%b route_matched=%b",
+                            res.get("valid"), res.get("route_matched")));
+                }
+            } catch (Exception e) {
+                logger.log(Level.WARNING, "[Argos-SDK] Event local validation failed", e);
+            }
+        }
     }
 
     private void handleAutoBlock(Map<String, String> metadata, String verdict) {
