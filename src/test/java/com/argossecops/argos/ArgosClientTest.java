@@ -11,6 +11,7 @@ import com.argossecops.argos.models.BlockStatus;
 import com.argossecops.argos.models.BlocklistEntry;
 import com.argossecops.argos.models.Decision;
 import com.argossecops.argos.models.Event;
+import com.argossecops.argos.support.StrictIngestResponder;
 import com.argossecops.argos.support.TestServer;
 import com.argossecops.argos.util.JsonHelper;
 import org.junit.jupiter.api.AfterEach;
@@ -65,17 +66,17 @@ class ArgosClientTest {
 
     @Test
     void ingestSendsExpectedHeadersAndParsesEvent() {
-        server.respondWith(req -> TestServer.Resp.json(200,
-                "{\"id\":\"evt_1\",\"signal\":\"ALLOW\",\"decision\":{\"verdict\":\"allow\",\"reason\":\"ok\"},\"anomaly_score\":0.12}"));
+        StrictIngestResponder strict = new StrictIngestResponder();
+        server.respondWith(strict);
 
         Event event = newClient(config().build()).ingest(
                 Map.of("event_type", "login", "user_id", "user123"),
                 Map.of("externalID", "user123", "client_ip", "203.0.113.7"));
 
-        assertEquals("evt_1", event.getId());
+        assertEquals("evt_ok", event.getId());
         assertEquals("ALLOW", event.getSignal());
         assertTrue(event.getDecision().isAllowed());
-        assertEquals(0.12, event.getAnomalyScore());
+        assertEquals(0.01, event.getAnomalyScore());
         assertFalse(event.isBlocked());
 
         TestServer.Recorded req = server.lastRequest();
@@ -86,14 +87,29 @@ class ArgosClientTest {
         assertEquals("2", req.header("X-Argos-Schema-Version"));
         assertEquals(ENV, req.header("X-Environment-ID"));
         assertEquals("application/json", req.header("Content-Type"));
+        assertNull(req.header("Authorization"), "SDK must use X-API-Key, not Authorization");
+
+        Map<String, Object> payload = strict.lastPayload();
+        assertEquals(2, ((Number) payload.get("schema_version")).intValue());
+        @SuppressWarnings("unchecked")
+        Map<String, Object> eventNode = (Map<String, Object>) payload.get("event");
+        assertEquals("login", eventNode.get("type"));
+        assertEquals("POST", eventNode.get("method"));
+        assertEquals("/", eventNode.get("path"));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> actor = (Map<String, Object>) payload.get("actor");
+        assertEquals("203.0.113.7", actor.get("ip"));
+        assertEquals("user123", actor.get("user_id"));
     }
 
     @Test
     void ingestNormalizesMetadata() {
-        server.respondWith(req -> TestServer.Resp.json(200, "{\"id\":\"e\",\"signal\":\"ALLOW\"}"));
+        StrictIngestResponder strict = new StrictIngestResponder();
+        server.respondWith(strict);
 
         newClient(config().build()).ingest(
-                Map.of("actor", Map.of("ip", "198.51.100.4", "user_id", "u-9", "ua", "JUnit")),
+                Map.of("event_type", "login",
+                        "actor", Map.of("ip", "198.51.100.4", "user_id", "u-9", "ua", "JUnit")),
                 null);
 
         Map<String, Object> body = packet(server.lastRequest());
@@ -104,18 +120,26 @@ class ArgosClientTest {
         assertEquals(ENV, metadata.get("env_id"));
         assertEquals("JUnit", metadata.get("userAgent"));
         assertNotNull(metadata.get("time"));
+
+        Map<String, Object> payload = strict.lastPayload();
+        @SuppressWarnings("unchecked")
+        Map<String, Object> actor = (Map<String, Object>) payload.get("actor");
+        assertEquals("198.51.100.4", actor.get("ip"));
+        assertEquals("u-9", actor.get("user_id"));
+        assertEquals("JUnit", actor.get("ua"));
     }
 
     @Test
     void ingestTreats403BlockVerdictAsEvent() {
-        server.respondWith(req -> TestServer.Resp.json(403,
-                "{\"event_id\":\"evt_block\",\"signal\":\"BLOCK\",\"decision\":{\"verdict\":\"block\",\"reason\":\"malicious\"}}"));
+        server.respondWith(new StrictIngestResponder().block(true));
 
-        Event event = newClient(config().build()).ingest(Map.of("event_type", "login"), null);
+        Event event = newClient(config().build()).ingest(Map.of("event_type", "login"),
+                Map.of("client_ip", "203.0.113.5"));
 
         assertEquals("evt_block", event.getId());
         assertTrue(event.isBlocked());
-        assertEquals("malicious", event.getDecision().getReason());
+        assertEquals("blocked by policy", event.getDecision().getReason());
+        assertEquals("BLOCK", event.getSignal());
     }
 
     @Test
@@ -124,20 +148,21 @@ class ArgosClientTest {
         // MetadataValidator rejects a non-UUID env_id before any HTTP call.
         assertThrows(ArgosValidationException.class, () ->
                 newClient(config().build()).ingest(Map.of("event_type", "login"),
-                        Map.of("env_id", "not-a-uuid")));
+                        Map.of("env_id", "not-a-uuid", "client_ip", "203.0.113.5")));
     }
 
     @Test
     void retriesServerErrorsThenSucceeds() {
         AtomicInteger calls = new AtomicInteger();
+        StrictIngestResponder strict = new StrictIngestResponder();
         server.respondWith(req -> calls.incrementAndGet() == 1
                 ? TestServer.Resp.json(500, "{\"error\":\"boom\"}")
-                : TestServer.Resp.json(200, "{\"id\":\"after-retry\",\"signal\":\"ALLOW\"}"));
+                : strict.apply(req));
 
         Event event = newClient(config().maxRetries(2).build())
-                .ingest(Map.of("event_type", "login"), null);
+                .ingest(Map.of("event_type", "login"), Map.of("client_ip", "203.0.113.5"));
 
-        assertEquals("after-retry", event.getId());
+        assertEquals("evt_ok", event.getId());
         assertEquals(2, calls.get());
     }
 
@@ -146,10 +171,12 @@ class ArgosClientTest {
         server.respondWith(req -> TestServer.Resp.json(500, "{\"error\":\"down\"}"));
 
         ArgosClient c = newClient(config().circuitBreakerThreshold(1).build());
-        assertThrows(ArgosApiException.class, () -> c.ingest(Map.of("event_type", "login"), null));
+        assertThrows(ArgosApiException.class, () -> c.ingest(Map.of("event_type", "login"),
+                Map.of("client_ip", "203.0.113.5")));
         assertEquals(1, server.requestCount());
 
-        assertThrows(ArgosCircuitOpenException.class, () -> c.ingest(Map.of("event_type", "login"), null));
+        assertThrows(ArgosCircuitOpenException.class, () -> c.ingest(Map.of("event_type", "login"),
+                Map.of("client_ip", "203.0.113.5")));
         assertEquals(1, server.requestCount(), "open circuit must not issue another HTTP request");
     }
 
@@ -157,7 +184,8 @@ class ArgosClientTest {
     void maps401ToAuthenticationException() {
         server.respondWith(req -> TestServer.Resp.json(401, "{\"error\":\"bad key\"}"));
         assertThrows(ArgosAuthenticationException.class, () ->
-                newClient(config().build()).ingest(Map.of("event_type", "login"), null));
+                newClient(config().build()).ingest(Map.of("event_type", "login"),
+                        Map.of("client_ip", "203.0.113.5")));
     }
 
     @Test
@@ -166,7 +194,8 @@ class ArgosClientTest {
                 Map.of("Retry-After", "2.5")));
 
         ArgosRateLimitException ex = assertThrows(ArgosRateLimitException.class, () ->
-                newClient(config().build()).ingest(Map.of("event_type", "login"), null));
+                newClient(config().build()).ingest(Map.of("event_type", "login"),
+                        Map.of("client_ip", "203.0.113.5")));
         assertEquals(2.5, ex.getRetryAfter());
         assertEquals(429, ex.getStatusCode());
     }
@@ -261,10 +290,10 @@ class ArgosClientTest {
 
     @Test
     void autoBlockOnBlockAddsIpToBlocklist() {
+        StrictIngestResponder strict = new StrictIngestResponder().block(true);
         server.respondWith(req -> {
             if (req.path.equals("/api/v1/ingest")) {
-                return TestServer.Resp.json(403,
-                        "{\"event_id\":\"e\",\"signal\":\"BLOCK\",\"decision\":{\"verdict\":\"block\",\"reason\":\"bad\"}}");
+                return strict.apply(req);
             }
             return TestServer.Resp.json(200, "{\"id\":\"blk\",\"type\":\"ip\",\"value\":\"203.0.113.5\"}");
         });
@@ -285,17 +314,18 @@ class ArgosClientTest {
     @Test
     void queueFlushesInBackgroundAndRequeuesOnFailure() {
         AtomicInteger batchCalls = new AtomicInteger();
+        StrictIngestResponder strict = new StrictIngestResponder();
         server.respondWith(req -> {
             if (req.path.equals("/api/v1/ingest/batch")) {
                 if (batchCalls.incrementAndGet() == 1) return TestServer.Resp.json(500, "{}");
-                return TestServer.Resp.json(200, "{\"event_ids\":[\"e1\"]}");
+                return strict.apply(req);
             }
             return TestServer.Resp.json(200, "{}");
         });
 
         ArgosClient c = newClient(config().syncMode(false).flushInterval(Duration.ZERO).build());
-        c.queueEvent(Map.of("event_type", "nav"), null);
-        c.queueEvent(Map.of("event_type", "click"), null);
+        c.queueEvent(Map.of("event_type", "nav"), Map.of("client_ip", "203.0.113.5"));
+        c.queueEvent(Map.of("event_type", "click"), Map.of("client_ip", "203.0.113.5"));
 
         List<Event> failed = c.flushQueue();
         assertTrue(failed.isEmpty());
@@ -303,21 +333,25 @@ class ArgosClientTest {
 
         // The batch was requeued rather than dropped.
         List<Event> retried = c.flushQueue();
-        assertEquals(1, retried.size());
-        assertEquals("e1", retried.get(0).getId());
+        assertEquals(2, retried.size());
+        assertEquals("batch_0", retried.get(0).getId());
+        assertEquals("batch_1", retried.get(1).getId());
         assertEquals(2, batchCalls.get());
+        assertEquals(2, strict.lastBatch().size());
     }
 
     @Test
     void closeDrainsQueuedEvents() {
-        server.respondWith(req -> TestServer.Resp.json(200, "{\"event_ids\":[\"e1\"]}"));
+        StrictIngestResponder strict = new StrictIngestResponder();
+        server.respondWith(strict);
         ArgosClient c = new ArgosClient(config().syncMode(false).flushInterval(Duration.ZERO).build());
-        c.queueEvent(Map.of("event_type", "nav"), null);
+        c.queueEvent(Map.of("event_type", "nav"), Map.of("client_ip", "203.0.113.5"));
         c.close();
         client = null;
 
         assertEquals(1, server.requestCount());
         assertEquals("/api/v1/ingest/batch", server.lastRequest().path);
+        assertEquals(1, strict.lastBatch().size());
     }
 
     @Test
@@ -339,17 +373,19 @@ class ArgosClientTest {
 
     @Test
     void ingestBatchReturnsAcceptedEventsAndFillsMetadata() {
-        server.respondWith(req -> TestServer.Resp.json(200, "{\"event_ids\":[\"e1\",\"e2\"]}"));
+        StrictIngestResponder strict = new StrictIngestResponder();
+        server.respondWith(strict);
         List<Map<String, Object>> payloads = new ArrayList<>();
-        payloads.add(Map.of("event_type", "a"));
-        payloads.add(Map.of("event_type", "b"));
+        payloads.add(Map.of("event_type", "a", "ip_address", "203.0.113.5"));
+        payloads.add(Map.of("event_type", "b", "ip_address", "203.0.113.5"));
 
         List<Event> events = newClient(config().build()).ingestBatch(payloads, null);
 
         assertEquals(2, events.size());
-        assertEquals("e1", events.get(0).getId());
+        assertEquals("batch_0", events.get(0).getId());
         assertEquals("ACCEPTED", events.get(0).getSignal());
         assertEquals("/api/v1/ingest/batch", server.lastRequest().path);
+        assertEquals(2, strict.lastBatch().size());
         @SuppressWarnings("unchecked")
         Map<String, Object> body = JsonHelper.parseJson(server.lastRequest().body);
         @SuppressWarnings("unchecked")
@@ -363,9 +399,9 @@ class ArgosClientTest {
 
     @Test
     void syncModeQueueEventIngestsImmediately() {
-        server.respondWith(req -> TestServer.Resp.json(200, "{\"id\":\"inline\",\"signal\":\"ALLOW\"}"));
+        server.respondWith(new StrictIngestResponder());
         assertDoesNotThrow(() -> newClient(config().build())
-                .queueEvent(Map.of("event_type", "nav"), null));
+                .queueEvent(Map.of("event_type", "nav"), Map.of("client_ip", "203.0.113.5")));
         assertEquals("/api/v1/ingest", server.lastRequest().path);
     }
 
@@ -373,6 +409,101 @@ class ArgosClientTest {
     void unexpectedJsonShapeThrowsArgosException() {
         server.respondWith(req -> TestServer.Resp.json(200, "[1,2,3]"));
         assertThrows(ArgosException.class, () -> newClient(config().build()).healthCheck());
+    }
+
+    @Test
+    void flatEventIsNormalisedIntoV2WithSensibleDefaults() {
+        StrictIngestResponder strict = new StrictIngestResponder();
+        server.respondWith(strict);
+
+        newClient(config().build()).ingest(
+                Map.of("event_type", "login", "user_id", "u-1", "body", "{\"ok\":true}", "query", "page=2&sort=asc"),
+                Map.of("client_ip", "203.0.113.11"));
+
+        Map<String, Object> payload = strict.lastPayload();
+        assertEquals(2, ((Number) payload.get("schema_version")).intValue());
+        @SuppressWarnings("unchecked")
+        Map<String, Object> event = (Map<String, Object>) payload.get("event");
+        assertEquals("login", event.get("type"));
+        assertEquals("POST", event.get("method"));
+        assertEquals("/", event.get("path"));
+        assertNotNull(event.get("timestamp"));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> actor = (Map<String, Object>) payload.get("actor");
+        assertEquals("203.0.113.11", actor.get("ip"));
+        assertEquals("u-1", actor.get("user_id"));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> data = (Map<String, Object>) payload.get("data");
+        assertEquals("{\"ok\":true}", data.get("body"));
+        assertEquals("json", data.get("body_encoding"));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> query = (Map<String, Object>) data.get("query");
+        assertEquals("2", query.get("page"));
+        assertEquals("asc", query.get("sort"));
+    }
+
+    @Test
+    void nestedV2PayloadIsPreserved() {
+        StrictIngestResponder strict = new StrictIngestResponder();
+        server.respondWith(strict);
+
+        Map<String, Object> nested = Map.of(
+                "schema_version", 2,
+                "event", Map.of("type", "login", "method", "GET", "path", "/api/login",
+                        "timestamp", "2026-12-03T10:15:30Z"),
+                "actor", Map.of("ip", "198.51.100.8", "user_id", "u-2"),
+                "data", Map.of("query", Map.of("next", "/home"), "headers", Map.of("accept", "*/*")));
+
+        newClient(config().build()).ingest(nested, null);
+
+        Map<String, Object> payload = strict.lastPayload();
+        @SuppressWarnings("unchecked")
+        Map<String, Object> event = (Map<String, Object>) payload.get("event");
+        assertEquals("GET", event.get("method"));
+        assertEquals("/api/login", event.get("path"));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> data = (Map<String, Object>) payload.get("data");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> query = (Map<String, Object>) data.get("query");
+        assertEquals("/home", query.get("next"));
+    }
+
+    @Test
+    void missingEventTypeIsRejectedClientSide() {
+        ArgosValidationException ex = assertThrows(ArgosValidationException.class, () ->
+                newClient(config().build()).ingest(Map.of("path", "/x"),
+                        Map.of("client_ip", "203.0.113.5")));
+        assertTrue(ex.getMessage().contains("event.type"));
+        assertEquals(0, server.requestCount(), "invalid event must not reach the network");
+    }
+
+    @Test
+    void missingActorIpIsRejectedClientSide() {
+        ArgosValidationException ex = assertThrows(ArgosValidationException.class, () ->
+                newClient(config().build()).ingest(Map.of("event_type", "login"),
+                        Map.of("externalID", "u-1")));
+        assertTrue(ex.getMessage().contains("actor.ip"));
+        assertEquals(0, server.requestCount(), "invalid event must not reach the network");
+    }
+
+    @Test
+    void server400SurfacesAsApiException() {
+        server.respondWith(req -> TestServer.Resp.json(400, "{\"error\":\"event.type is required\"}"));
+        ArgosApiException ex = assertThrows(ArgosApiException.class, () ->
+                newClient(config().build()).ingest(Map.of("event_type", "login"),
+                        Map.of("client_ip", "203.0.113.5")));
+        assertEquals(400, ex.getStatusCode());
+        assertTrue(ex.getResponse().contains("event.type"));
+    }
+
+    @Test
+    void batchRejectsInvalidEventBeforeNetwork() {
+        List<Map<String, Object>> payloads = new ArrayList<>();
+        payloads.add(Map.of("event_type", "a", "ip_address", "203.0.113.5"));
+        payloads.add(Map.of("path", "/missing-type"));
+        assertThrows(ArgosValidationException.class, () ->
+                newClient(config().build()).ingestBatch(payloads, null));
+        assertEquals(0, server.requestCount());
     }
 
     @Test

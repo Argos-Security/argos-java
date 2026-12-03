@@ -5,6 +5,7 @@ import com.argossecops.argos.core.RetryCalculator;
 import com.argossecops.argos.exception.ArgosException;
 import com.argossecops.argos.exception.ArgosException.*;
 import com.argossecops.argos.models.*;
+import com.argossecops.argos.util.EventNormalizer;
 import com.argossecops.argos.util.JsonHelper;
 import com.argossecops.argos.validation.MetadataValidator;
 
@@ -107,12 +108,13 @@ public class ArgosClient implements AutoCloseable {
     }
 
     public Event ingest(Map<String, Object> payload, Map<String, String> metadata) {
-        Map<String, Object> packet = preparePacket(payload, metadata);
+        Map<String, Object> normalized = EventNormalizer.normalizePayload(payload, metadata);
+        Map<String, Object> packet = preparePacket(normalized, metadata);
         MetadataValidator.validateMetadata((Map<String, String>) packet.get("metadata"));
 
         Map<String, Object> response = request("POST", "/api/v1/ingest", packet);
         Event event = Event.fromResponse(response);
-        event.setPayload(payload);
+        event.setPayload(normalized);
 
         if (config.isAutoBlockOnBlock() && event.isBlocked()) {
             handleAutoBlock((Map<String, String>) packet.get("metadata"), event.getVerdict());
@@ -123,9 +125,12 @@ public class ArgosClient implements AutoCloseable {
 
     public List<Event> ingestBatch(List<Map<String, Object>> payloads, List<Map<String, String>> metadata) {
         List<Map<String, Object>> events = new ArrayList<>();
+        List<Map<String, Object>> normalizedPayloads = new ArrayList<>();
         for (int i = 0; i < payloads.size(); i++) {
             Map<String, String> m = (metadata != null && i < metadata.size()) ? metadata.get(i) : null;
-            Map<String, Object> packet = preparePacket(payloads.get(i), m);
+            Map<String, Object> normalized = EventNormalizer.normalizePayload(payloads.get(i), m);
+            normalizedPayloads.add(normalized);
+            Map<String, Object> packet = preparePacket(normalized, m);
             MetadataValidator.validateMetadata((Map<String, String>) packet.get("metadata"));
             events.add(packet);
         }
@@ -141,7 +146,7 @@ public class ArgosClient implements AutoCloseable {
             List<String> eventIds = (List<String>) eventIdsObj;
             for (int i = 0; i < eventIds.size(); i++) {
                 Event e = new Event(eventIds.get(i), null, null, null, "ACCEPTED", null, null);
-                if (i < payloads.size()) e.setPayload(payloads.get(i));
+                if (i < normalizedPayloads.size()) e.setPayload(normalizedPayloads.get(i));
                 result.add(e);
             }
         }
