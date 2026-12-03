@@ -91,6 +91,10 @@ public final class StrictIngestResponder implements java.util.function.Function<
     }
 
     public static String validate(Map<String, Object> payload) {
+        Object schema = payload.get("schema_version");
+        if (!(schema instanceof Number) || ((Number) schema).intValue() != 2) {
+            return "schema_version must be 2";
+        }
         Object eventObj = payload.get("event");
         Object actorObj = payload.get("actor");
         if (!(eventObj instanceof Map)) return "event is required";
