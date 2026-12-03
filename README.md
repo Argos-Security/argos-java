@@ -213,6 +213,22 @@ The full inventory, including untested or limited items, is in
 - [Limits](docs/limits.md)
 - [Changelog](CHANGELOG.md)
 
+## Release (documented, not run here)
+
+```bash
+./gradlew clean build                        # gate: lint, tests, zero-dep check
+MAVEN_REPO_URL=https://maven.pkg.github.com/argossecops/argos-java \
+MAVEN_REPO_USERNAME=<actor> \
+MAVEN_REPO_PASSWORD=<token> \
+./gradlew publish                            # publishes 1.1.0 to GitHub Packages
+
+git tag v1.1.0 && git push origin v1.1.0    # triggers .github/workflows/release.yml
+```
+
+The release workflow runs only on `v*` tags; it never publishes from a pull
+request. Do not run the publish command until credentials and a release
+decision exist.
+
 ## License
 
 MIT — see [LICENSE](LICENSE).
