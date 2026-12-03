@@ -507,6 +507,18 @@ class ArgosClientTest {
     }
 
     @Test
+    void omitsEnvironmentHeaderWhenDetectionFailed() {
+        server.respondWith(req -> req.path.equals("/api/v1/me")
+                ? TestServer.Resp.json(500, "{}")
+                : TestServer.Resp.json(200, "{\"event_id\":\"e\",\"verdict\":\"ALLOW\"}"));
+
+        ArgosClient c = newClient(config().environmentId("").build());
+        c.ingest(Map.of("event_type", "login"), Map.of("client_ip", "203.0.113.5"));
+
+        assertNull(server.lastRequest().header("X-Environment-ID"));
+    }
+
+    @Test
     void retryStrategyNoneProducesNoDelay() {
         assertEquals(0, new com.argossecops.argos.core.RetryCalculator(
                 RetryStrategy.NONE, Duration.ofMillis(100), Duration.ofSeconds(1), false)

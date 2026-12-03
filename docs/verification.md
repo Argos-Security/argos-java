@@ -8,7 +8,7 @@
 ./gradlew quickstart           # needs ARGOS_BASE_URL; see examples/mock_server.py
 ```
 
-Test count at the time of writing: **91 tests, 0 failures, 0 skipped** on
+Test count at the time of writing: **92 tests, 0 failures, 0 skipped** on
 OpenJDK 27 / Gradle 9.9. CI runs the same suite on Java 17, 21 and 25.
 
 ## Claim inventory
@@ -19,7 +19,7 @@ constraint. **Server-side** = not the SDK's responsibility.
 
 | # | Claim | Status | Evidence |
 |---|-------|--------|----------|
-| 1 | `POST /api/v1/ingest` with `{payload, metadata}` | Proved | `ArgosClientTest.ingestSendsExpectedHeadersAndParsesEvent` |
+| 1 | `POST /api/v1/ingest` with `{payload, metadata}` | Proved | `ArgosClientTest.ingestSendsExpectedHeadersAndParsesEvent`, `omitsEnvironmentHeaderWhenDetectionFailed` |
 | 2 | `X-API-Key` + `X-Environment-ID`, no `Authorization` | Proved | same test (`X-API-Key`, `X-Environment-ID`, `assertNull(Authorization)`) |
 | 3 | Payload is parseable by the v2 parser | Proved | strict mock `StrictIngestResponder` used by all ingest success tests |
 | 4 | Flat event normalised to v2 | Proved | `flatEventIsNormalisedIntoV2WithSensibleDefaults` |

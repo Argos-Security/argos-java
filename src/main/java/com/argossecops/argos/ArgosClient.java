@@ -395,7 +395,7 @@ public class ArgosClient implements AutoCloseable {
                         .header("User-Agent", "Argos-Java-SDK/" + SDK_VERSION)
                         .header("X-Argos-Schema-Version", SCHEMA_VERSION);
                 
-                if (environmentId != null) {
+                if (environmentId != null && !environmentId.isEmpty()) {
                     reqBuilder.header("X-Environment-ID", environmentId);
                 }
 
@@ -466,7 +466,7 @@ public class ArgosClient implements AutoCloseable {
     private Map<String, Object> preparePacket(Map<String, Object> payload, Map<String, String> metadata) {
         Map<String, String> m = metadata != null ? new HashMap<>(metadata) : new HashMap<>();
         
-        if (m.get("env_id") == null && environmentId != null) {
+        if (m.get("env_id") == null && environmentId != null && !environmentId.isEmpty()) {
             m.put("env_id", environmentId);
         }
 
