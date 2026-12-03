@@ -19,8 +19,8 @@ constraint. **Server-side** = not the SDK's responsibility.
 
 | # | Claim | Status | Evidence |
 |---|-------|--------|----------|
-| 1 | `POST /api/v1/ingest` with `{payload, metadata}` | Proved | `ArgosClientTest.ingestSendsExpectedHeadersAndParsesEvent`, `omitsEnvironmentHeaderWhenDetectionFailed` |
-| 2 | `X-API-Key` + `X-Environment-ID`, no `Authorization` | Proved | same test (`X-API-Key`, `X-Environment-ID`, `assertNull(Authorization)`) |
+| 1 | `POST /api/v1/ingest` with `{payload, metadata}` | Proved | `ArgosClientTest.ingestSendsExpectedHeadersAndParsesEvent` |
+| 2 | `X-API-Key` + `X-Environment-ID`, no `Authorization` | Proved | `ingestSendsExpectedHeadersAndParsesEvent` (`X-API-Key`, `X-Environment-ID`, no `Authorization`); `omitsEnvironmentHeaderWhenDetectionFailed` |
 | 3 | Payload is parseable by the v2 parser | Proved | strict mock `StrictIngestResponder` used by all ingest success tests |
 | 4 | Flat event normalised to v2 | Proved | `flatEventIsNormalisedIntoV2WithSensibleDefaults` |
 | 5 | Nested v2 event preserved | Proved | `nestedV2PayloadIsPreserved` |
