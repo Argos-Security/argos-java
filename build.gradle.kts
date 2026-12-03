@@ -37,7 +37,7 @@ dependencies {
 
     // Compile-only dependencies for middleware (optional for users).
     compileOnly("jakarta.servlet:jakarta.servlet-api:6.0.0")
-    compileOnly("org.springframework:spring-webmvc:6.1.14")
+    compileOnly("org.springframework:spring-webmvc:7.1.0")
 
     // Tests
     testImplementation(platform("org.junit:junit-bom:5.11.4"))
@@ -46,7 +46,7 @@ dependencies {
     testImplementation("org.mockito:mockito-core:5.25.0")
     testImplementation("org.mockito:mockito-junit-jupiter:5.25.0")
     testImplementation("jakarta.servlet:jakarta.servlet-api:6.0.0")
-    testImplementation("org.springframework:spring-webmvc:6.1.14")
+    testImplementation("org.springframework:spring-webmvc:7.1.0")
 }
 
 tasks.test {
