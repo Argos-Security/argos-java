@@ -65,6 +65,7 @@ constraint. **Server-side** = not the SDK's responsibility.
 `src/test/java/com/argossecops/argos/support/StrictIngestResponder.java` parses
 the request body the way `services/ingestion/internal/domain/event.go` does:
 
+- requires `payload.schema_version == 2`;
 - rejects an empty `X-API-Key` (401) or `X-Environment-ID` (400);
 - requires `payload.event.type`, `payload.event.method`, `payload.event.path`
   and `payload.actor.ip`, returning 400 with the offending field;
