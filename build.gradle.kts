@@ -36,7 +36,7 @@ dependencies {
     // Zero runtime dependencies for the core SDK.
 
     // Compile-only dependencies for middleware (optional for users).
-    compileOnly("jakarta.servlet:jakarta.servlet-api:6.0.0")
+    compileOnly("jakarta.servlet:jakarta.servlet-api:6.1.0")
     compileOnly("org.springframework:spring-webmvc:6.1.14")
 
     // Tests
@@ -45,7 +45,7 @@ dependencies {
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
     testImplementation("org.mockito:mockito-core:5.25.0")
     testImplementation("org.mockito:mockito-junit-jupiter:5.25.0")
-    testImplementation("jakarta.servlet:jakarta.servlet-api:6.0.0")
+    testImplementation("jakarta.servlet:jakarta.servlet-api:6.1.0")
     testImplementation("org.springframework:spring-webmvc:6.1.14")
 }
 
