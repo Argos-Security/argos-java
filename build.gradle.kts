@@ -26,6 +26,12 @@ tasks.withType<JavaCompile>().configureEach {
     options.compilerArgs.addAll(listOf("-Xlint:all", "-Xlint:-serial", "-Xlint:-processing"))
 }
 
+// The main sources are lint-clean; keep them that way. Tests and examples are
+// allowed to use Mocks and dynamic maps that generate unchecked warnings.
+tasks.named<JavaCompile>("compileJava") {
+    options.compilerArgs.add("-Werror")
+}
+
 dependencies {
     // Zero runtime dependencies for the core SDK.
 
@@ -84,6 +90,41 @@ tasks.register<JavaExec>("benchmark") {
     mainClass.set("com.argossecops.argos.bench.BenchmarkMain")
     classpath = benchmark.runtimeClasspath
     jvmArgs("-Xms256m", "-Xmx1g")
+}
+
+// ─── Quick-start example ─────────────────────────────────────────────────────
+val examples: SourceSet by sourceSets.creating {
+    java.srcDir("examples/java")
+    compileClasspath += sourceSets.main.get().output
+    runtimeClasspath += sourceSets.main.get().output
+}
+
+configurations["examplesImplementation"].extendsFrom(configurations.implementation.get())
+
+tasks.register<JavaExec>("quickstart") {
+    group = "application"
+    description = "Runs examples/java QuickStart (set ARGOS_BASE_URL / ARGOS_API_KEY)."
+    mainClass.set("com.argossecops.argos.examples.QuickStart")
+    classpath = examples.runtimeClasspath
+}
+
+// ─── Zero-runtime-dependency guarantee ───────────────────────────────────────
+val verifyZeroRuntimeDependencies by tasks.registering {
+    group = "verification"
+    description = "Fails if the published artifact gains a runtime dependency."
+    doLast {
+        val dependencies = configurations.runtimeClasspath.get().files
+        if (dependencies.isNotEmpty()) {
+            throw GradleException(
+                "The core SDK must have zero runtime dependencies, found: " +
+                    dependencies.joinToString { it.name }
+            )
+        }
+    }
+}
+
+tasks.check {
+    dependsOn(verifyZeroRuntimeDependencies)
 }
 
 publishing {

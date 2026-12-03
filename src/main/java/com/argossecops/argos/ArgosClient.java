@@ -24,6 +24,7 @@ import java.util.logging.Logger;
 /**
  * Main client for interacting with the Argos security API.
  */
+@SuppressWarnings("unchecked")
 public class ArgosClient implements AutoCloseable {
     private static final Logger logger = Logger.getLogger(ArgosClient.class.getName());
     private static final String SDK_VERSION = "1.0.0";
@@ -41,6 +42,7 @@ public class ArgosClient implements AutoCloseable {
     private final Map<String, CacheEntry> blockCache = new ConcurrentHashMap<>();
     private String environmentId;
 
+    @SuppressWarnings("this-escape")
     public ArgosClient(ArgosConfig config) {
         this.config = config;
         this.httpClient = HttpClient.newBuilder()
