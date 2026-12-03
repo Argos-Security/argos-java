@@ -4,37 +4,86 @@ plugins {
 }
 
 group = "com.argossecops"
-version = "1.0.0"
+version = "1.1.0"
 
-java {
-    sourceCompatibility = JavaVersion.VERSION_17
-    targetCompatibility = JavaVersion.VERSION_17
-    withSourcesJar()
-    withJavadocJar()
-}
+description = "Argos Security Java SDK - real-time threat detection and framework middleware"
 
 repositories {
     mavenCentral()
 }
 
+java {
+    withSourcesJar()
+    withJavadocJar()
+}
+
+// The published artifact (including the Spring 6 middleware) targets Java 17.
+// The dependency-free core classes are also compilable with --release 11;
+// see docs/limits.md.
+tasks.withType<JavaCompile>().configureEach {
+    options.encoding = "UTF-8"
+    options.release.set(17)
+    options.compilerArgs.addAll(listOf("-Xlint:all", "-Xlint:-serial", "-Xlint:-processing"))
+}
+
 dependencies {
-    // Zero runtime dependencies for the core SDK
-    
-    // Compile-only dependencies for middleware (optional for users)
-    compileOnly("jakarta.servlet:jakarta.servlet-api:5.0.0")
-    compileOnly("org.springframework:spring-webmvc:6.0.0")
-    
-    // Testing dependencies
-    testImplementation("org.junit.jupiter:junit-jupiter:5.10.0")
-    testImplementation("org.mockito:mockito-core:5.5.0")
-    testImplementation("org.mockito:mockito-junit-jupiter:5.5.0")
-    
-    // For JSON handling in tests if needed, but we'll try to keep it zero-dep
-    testImplementation("com.fasterxml.jackson.core:jackson-databind:2.15.2")
+    // Zero runtime dependencies for the core SDK.
+
+    // Compile-only dependencies for middleware (optional for users).
+    compileOnly("jakarta.servlet:jakarta.servlet-api:6.0.0")
+    compileOnly("org.springframework:spring-webmvc:6.1.14")
+
+    // Tests
+    testImplementation(platform("org.junit:junit-bom:5.11.4"))
+    testImplementation("org.junit.jupiter:junit-jupiter")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+    testImplementation("org.mockito:mockito-core:5.25.0")
+    testImplementation("org.mockito:mockito-junit-jupiter:5.25.0")
+    testImplementation("jakarta.servlet:jakarta.servlet-api:6.0.0")
+    testImplementation("org.springframework:spring-webmvc:6.1.14")
 }
 
 tasks.test {
     useJUnitPlatform()
+    testLogging {
+        events("passed", "skipped", "failed")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    }
+}
+
+tasks.withType<Javadoc>().configureEach {
+    (options as StandardJavadocDocletOptions).apply {
+        addBooleanOption("Xdoclint:none", true)
+        encoding = "UTF-8"
+    }
+}
+
+tasks.jar {
+    manifest {
+        attributes(
+            "Implementation-Title" to "argos-java",
+            "Implementation-Version" to project.version,
+            "Automatic-Module-Name" to "com.argossecops.argos",
+        )
+    }
+}
+
+// ─── Benchmark harness (no external benchmark dependency) ────────────────────
+val benchmark: SourceSet by sourceSets.creating {
+    java.srcDir("src/benchmark/java")
+    compileClasspath += sourceSets.main.get().output
+    runtimeClasspath += sourceSets.main.get().output
+}
+
+configurations["benchmarkImplementation"].extendsFrom(configurations.implementation.get())
+configurations["benchmarkRuntimeOnly"].extendsFrom(configurations.runtimeOnly.get())
+
+tasks.register<JavaExec>("benchmark") {
+    group = "verification"
+    description = "Runs the micro-benchmark harness and prints measured numbers."
+    mainClass.set("com.argossecops.argos.bench.BenchmarkMain")
+    classpath = benchmark.runtimeClasspath
+    jvmArgs("-Xms256m", "-Xmx1g")
 }
 
 publishing {
@@ -43,19 +92,46 @@ publishing {
             from(components["java"])
             groupId = "com.argossecops"
             artifactId = "argos-java"
-            version = "1.0.0"
+            version = project.version.toString()
+
+            pom {
+                name.set("Argos Java SDK")
+                description.set(project.description)
+                url.set("https://github.com/argossecops/argos-java")
+                licenses {
+                    license {
+                        name.set("MIT License")
+                        url.set("https://opensource.org/licenses/MIT")
+                    }
+                }
+                developers {
+                    developer {
+                        id.set("argossecops")
+                        name.set("Argos Security")
+                        email.set("engineering@argossecops.com")
+                    }
+                }
+                scm {
+                    connection.set("scm:git:git://github.com/argossecops/argos-java.git")
+                    developerConnection.set("scm:git:ssh://github.com/argossecops/argos-java.git")
+                    url.set("https://github.com/argossecops/argos-java")
+                }
+            }
         }
     }
+    // Publishing target is configured only when a Maven repository is supplied.
+    // The release workflow uses a GitHub Packages repository; credentials are
+    // never committed. No publish task runs from a pull request.
     repositories {
-        maven {
-            name = "GitLab"
-            url = uri("${System.getenv("CI_API_V4_URL")}/projects/${System.getenv("CI_PROJECT_ID")}/packages/maven")
-            credentials(HttpHeaderCredentials::class) {
-                name = "Job-Token"
-                value = System.getenv("CI_JOB_TOKEN")
-            }
-            authentication {
-                create<HttpHeaderAuthentication>("header")
+        val repoUrl = System.getenv("MAVEN_REPO_URL")
+        if (!repoUrl.isNullOrBlank()) {
+            maven {
+                name = "release"
+                url = uri(repoUrl)
+                credentials {
+                    username = System.getenv("MAVEN_REPO_USERNAME")
+                    password = System.getenv("MAVEN_REPO_PASSWORD")
+                }
             }
         }
     }
