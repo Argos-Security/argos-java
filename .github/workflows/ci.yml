@@ -27,7 +27,7 @@ jobs:
         with:
           distribution: temurin
           java-version: ${{ matrix.java }}
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
       - name: Build and test
         run: ./gradlew build --no-daemon --console=plain
       - name: Upload test report
@@ -47,7 +47,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
       # compileJava runs javac with -Xlint:all -Werror; javadoc is the doc gate.
       - name: Static analysis
         run: ./gradlew compileJava javadoc --no-daemon --console=plain
@@ -64,7 +64,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
       - name: Run the documented quick start against the bundled stub
         run: |
           python3 examples/mock_server.py 18080 > /tmp/mock.log 2>&1 &
