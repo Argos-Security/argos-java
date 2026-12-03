@@ -1,6 +1,5 @@
 # Argos Java SDK
 
-[![CI](https://github.com/argossecops/argos-java/actions/workflows/ci.yml/badge.svg)](https://github.com/argossecops/argos-java/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 A dependency-free Java SDK for the Argos Security API: real-time event
@@ -217,7 +216,7 @@ The full inventory, including untested or limited items, is in
 
 ```bash
 ./gradlew clean build                        # gate: lint, tests, zero-dep check
-MAVEN_REPO_URL=https://maven.pkg.github.com/argossecops/argos-java \
+MAVEN_REPO_URL=https://maven.pkg.github.com/Argos-Security/argos-java \
 MAVEN_REPO_USERNAME=<actor> \
 MAVEN_REPO_PASSWORD=<token> \
 ./gradlew publish                            # publishes 1.1.0 to GitHub Packages

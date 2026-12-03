@@ -138,7 +138,7 @@ publishing {
             pom {
                 name.set("Argos Java SDK")
                 description.set(project.description)
-                url.set("https://github.com/argossecops/argos-java")
+                url.set("https://www.argossecops.com/docs")
                 licenses {
                     license {
                         name.set("MIT License")
@@ -147,15 +147,15 @@ publishing {
                 }
                 developers {
                     developer {
-                        id.set("argossecops")
-                        name.set("Argos Security")
-                        email.set("engineering@argossecops.com")
+                        id.set("mohamedsalahy")
+                        name.set("Mohamed Salahy")
+                        email.set("salahi@argossecops.com")
                     }
                 }
                 scm {
-                    connection.set("scm:git:git://github.com/argossecops/argos-java.git")
-                    developerConnection.set("scm:git:ssh://github.com/argossecops/argos-java.git")
-                    url.set("https://github.com/argossecops/argos-java")
+                    connection.set("scm:git:https://github.com/Argos-Security/argos-java.git")
+                    developerConnection.set("scm:git:ssh://git@github.com/Argos-Security/argos-java.git")
+                    url.set("https://www.argossecops.com/docs")
                 }
             }
         }
