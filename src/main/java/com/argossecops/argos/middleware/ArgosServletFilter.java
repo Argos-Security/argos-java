@@ -64,7 +64,7 @@ public class ArgosServletFilter implements Filter {
                 httpRequest.getRemoteAddr(),
                 httpRequest.getHeader("X-Forwarded-For"),
                 httpRequest.getHeader("X-Real-IP"),
-                client.getEnvironmentId() != null ? Collections.emptyList() : Collections.emptyList() // Placeholder for trusted proxies
+                client.getConfig().getTrustedProxies()
         );
         String userId = httpRequest.getHeader(config.getIdentityHeader());
 

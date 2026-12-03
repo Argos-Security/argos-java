@@ -1,139 +1,269 @@
 package com.argossecops.argos.util;
 
 import java.util.*;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
-import java.util.stream.Collectors;
 
 /**
- * Minimal zero-dependency JSON utility.
- * Note: This is a simplified implementation for the SDK's internal needs.
+ * Minimal, dependency-free JSON utility used by the SDK's wire layer.
+ *
+ * <p>Supports the JSON subset the Argos API needs: objects, arrays, strings
+ * (including all standard escapes and {@code \\uXXXX}), numbers (including
+ * negative values and exponents), booleans and {@code null}. It is not a
+ * schema validator; malformed input results in an {@link IllegalArgumentException}.</p>
+ *
+ * <p>The parser is deliberately small because the SDK has a zero-runtime-
+ * dependency policy. See {@code docs/limits.md} for the precise limits.</p>
  */
-public class JsonHelper {
+public final class JsonHelper {
+
+    private JsonHelper() {
+    }
 
     public static String toJson(Object obj) {
         if (obj == null) return "null";
-        if (obj instanceof String) return "\"" + escape((String) obj) + "\"";
+        if (obj instanceof String) return quote((String) obj);
         if (obj instanceof Number || obj instanceof Boolean) return obj.toString();
         if (obj instanceof Map) {
-            Map<?, ?> map = (Map<?, ?>) obj;
-            return "{" + map.entrySet().stream()
-                    .map(e -> "\"" + escape(e.getKey().toString()) + "\":" + toJson(e.getValue()))
-                    .collect(Collectors.joining(",")) + "}";
+            StringBuilder sb = new StringBuilder("{");
+            boolean first = true;
+            for (Map.Entry<?, ?> e : ((Map<?, ?>) obj).entrySet()) {
+                if (!first) sb.append(',');
+                first = false;
+                sb.append(quote(String.valueOf(e.getKey()))).append(':').append(toJson(e.getValue()));
+            }
+            return sb.append('}').toString();
         }
         if (obj instanceof Iterable) {
-            List<String> parts = new ArrayList<>();
+            StringBuilder sb = new StringBuilder("[");
+            boolean first = true;
             for (Object item : (Iterable<?>) obj) {
-                parts.add(toJson(item));
+                if (!first) sb.append(',');
+                first = false;
+                sb.append(toJson(item));
             }
-            return "[" + String.join(",", parts) + "]";
+            return sb.append(']').toString();
         }
-        if (obj instanceof Object[]) {
-            return toJson(Arrays.asList((Object[]) obj));
+        if (obj.getClass().isArray()) {
+            int len = java.lang.reflect.Array.getLength(obj);
+            StringBuilder sb = new StringBuilder("[");
+            for (int i = 0; i < len; i++) {
+                if (i > 0) sb.append(',');
+                sb.append(toJson(java.lang.reflect.Array.get(obj, i)));
+            }
+            return sb.append(']').toString();
         }
-        return "\"" + escape(obj.toString()) + "\"";
+        return quote(obj.toString());
     }
 
-    private static String escape(String s) {
-        return s.replace("\\", "\\\\")
-                .replace("\"", "\\\"")
-                .replace("\b", "\\b")
-                .replace("\f", "\\f")
-                .replace("\n", "\\n")
-                .replace("\r", "\\r")
-                .replace("\t", "\\t");
+    private static String quote(String s) {
+        StringBuilder sb = new StringBuilder(s.length() + 2);
+        sb.append('"');
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '"' -> sb.append("\\\"");
+                case '\\' -> sb.append("\\\\");
+                case '\b' -> sb.append("\\b");
+                case '\f' -> sb.append("\\f");
+                case '\n' -> sb.append("\\n");
+                case '\r' -> sb.append("\\r");
+                case '\t' -> sb.append("\\t");
+                default -> {
+                    if (c < 0x20) {
+                        sb.append(String.format("\\u%04x", (int) c));
+                    } else {
+                        sb.append(c);
+                    }
+                }
+            }
+        }
+        return sb.append('"').toString();
+    }
+
+    /** Parses any JSON value (object, array, string, number, boolean or null). */
+    public static Object parse(String json) {
+        if (json == null) throw new IllegalArgumentException("JSON input is null");
+        Parser parser = new Parser(json);
+        Object value = parser.parseValue();
+        parser.skipWhitespace();
+        if (!parser.atEnd()) {
+            throw new IllegalArgumentException("Trailing content at position " + parser.position());
+        }
+        return value;
     }
 
     /**
-     * Extremely basic JSON parser for API responses.
-     * In a production environment, users might prefer a real JSON library,
-     * but this keeps the SDK dependency-free.
+     * Parses a JSON object. Returns an empty map for non-object or malformed
+     * input, preserving the historical lenient contract used by callers.
      */
     @SuppressWarnings("unchecked")
     public static Map<String, Object> parseJson(String json) {
-        json = json.trim();
-        if (json.startsWith("{")) {
-            return (Map<String, Object>) parseValue(json);
+        try {
+            Object value = parse(json);
+            return value instanceof Map ? (Map<String, Object>) value : Collections.emptyMap();
+        } catch (RuntimeException e) {
+            return Collections.emptyMap();
         }
-        return Collections.emptyMap();
     }
 
-    private static Object parseValue(String json) {
-        json = json.trim();
-        if (json.startsWith("{")) {
+    private static final class Parser {
+        private final String input;
+        private int pos;
+
+        private Parser(String input) {
+            this.input = input;
+        }
+
+        private int position() {
+            return pos;
+        }
+
+        private boolean atEnd() {
+            return pos >= input.length();
+        }
+
+        private void skipWhitespace() {
+            while (pos < input.length()) {
+                char c = input.charAt(pos);
+                if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+                    pos++;
+                } else {
+                    break;
+                }
+            }
+        }
+
+        private Object parseValue() {
+            skipWhitespace();
+            if (atEnd()) throw error("Unexpected end of input");
+            char c = input.charAt(pos);
+            switch (c) {
+                case '{': return parseObject();
+                case '[': return parseArray();
+                case '"': return parseString();
+                case 't': expectLiteral("true"); return Boolean.TRUE;
+                case 'f': expectLiteral("false"); return Boolean.FALSE;
+                case 'n': expectLiteral("null"); return null;
+                default:
+                    if (c == '-' || (c >= '0' && c <= '9')) return parseNumber();
+                    throw error("Unexpected character '" + c + "'");
+            }
+        }
+
+        private Map<String, Object> parseObject() {
             Map<String, Object> map = new LinkedHashMap<>();
-            String inner = json.substring(1, json.length() - 1).trim();
-            if (inner.isEmpty()) return map;
-            
-            // Simple split by comma, respecting nested structures (approximate)
-            List<String> pairs = splitTopLevel(inner, ',');
-            for (String pair : pairs) {
-                int colonIdx = pair.indexOf(':');
-                if (colonIdx > 0) {
-                    String key = stripQuotes(pair.substring(0, colonIdx).trim());
-                    Object value = parseValue(pair.substring(colonIdx + 1).trim());
-                    map.put(key, value);
-                }
+            pos++; // {
+            skipWhitespace();
+            if (peek('}')) { pos++; return map; }
+            while (true) {
+                skipWhitespace();
+                if (!peek('"')) throw error("Expected object key");
+                String key = parseString();
+                skipWhitespace();
+                if (!peek(':')) throw error("Expected ':'");
+                pos++;
+                map.put(key, parseValue());
+                skipWhitespace();
+                if (peek(',')) { pos++; continue; }
+                if (peek('}')) { pos++; return map; }
+                throw error("Expected ',' or '}'");
             }
-            return map;
-        } else if (json.startsWith("[")) {
+        }
+
+        private List<Object> parseArray() {
             List<Object> list = new ArrayList<>();
-            String inner = json.substring(1, json.length() - 1).trim();
-            if (inner.isEmpty()) return list;
-            
-            List<String> items = splitTopLevel(inner, ',');
-            for (String item : items) {
-                list.add(parseValue(item.trim()));
-            }
-            return list;
-        } else if (json.startsWith("\"")) {
-            return stripQuotes(json);
-        } else if ("true".equals(json)) {
-            return true;
-        } else if ("false".equals(json)) {
-            return false;
-        } else if ("null".equals(json)) {
-            return null;
-        } else {
-            try {
-                if (json.contains(".")) return Double.parseDouble(json);
-                return Long.parseLong(json);
-            } catch (NumberFormatException e) {
-                return json;
+            pos++; // [
+            skipWhitespace();
+            if (peek(']')) { pos++; return list; }
+            while (true) {
+                list.add(parseValue());
+                skipWhitespace();
+                if (peek(',')) { pos++; continue; }
+                if (peek(']')) { pos++; return list; }
+                throw error("Expected ',' or ']'");
             }
         }
-    }
 
-    private static List<String> splitTopLevel(String s, char delimiter) {
-        List<String> result = new ArrayList<>();
-        int braceCount = 0;
-        int bracketCount = 0;
-        boolean inQuotes = false;
-        int start = 0;
-        for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i);
-            if (c == '\"' && (i == 0 || s.charAt(i-1) != '\\')) inQuotes = !inQuotes;
-            if (!inQuotes) {
-                if (c == '{') braceCount++;
-                else if (c == '}') braceCount--;
-                else if (c == '[') bracketCount++;
-                else if (c == ']') bracketCount--;
-                else if (c == delimiter && braceCount == 0 && bracketCount == 0) {
-                    result.add(s.substring(start, i));
-                    start = i + 1;
+        private String parseString() {
+            pos++; // opening quote
+            StringBuilder sb = new StringBuilder();
+            while (pos < input.length()) {
+                char c = input.charAt(pos++);
+                if (c == '"') return sb.toString();
+                if (c != '\\') {
+                    sb.append(c);
+                    continue;
+                }
+                if (pos >= input.length()) throw error("Unterminated escape");
+                char esc = input.charAt(pos++);
+                switch (esc) {
+                    case '"' -> sb.append('"');
+                    case '\\' -> sb.append('\\');
+                    case '/' -> sb.append('/');
+                    case 'b' -> sb.append('\b');
+                    case 'f' -> sb.append('\f');
+                    case 'n' -> sb.append('\n');
+                    case 'r' -> sb.append('\r');
+                    case 't' -> sb.append('\t');
+                    case 'u' -> sb.append(parseUnicode());
+                    default -> throw error("Invalid escape '\\" + esc + "'");
                 }
             }
+            throw error("Unterminated string");
         }
-        result.add(s.substring(start));
-        return result;
-    }
 
-    private static String stripQuotes(String s) {
-        if (s.startsWith("\"") && s.endsWith("\"")) {
-            return s.substring(1, s.length() - 1)
-                    .replace("\\\"", "\"")
-                    .replace("\\\\", "\\");
+        private char parseUnicode() {
+            if (pos + 4 > input.length()) throw error("Truncated unicode escape");
+            String hex = input.substring(pos, pos + 4);
+            pos += 4;
+            try {
+                return (char) Integer.parseInt(hex, 16);
+            } catch (NumberFormatException e) {
+                throw error("Invalid unicode escape \\u" + hex);
+            }
         }
-        return s;
+
+        private Number parseNumber() {
+            int start = pos;
+            if (peek('-')) pos++;
+            while (pos < input.length() && Character.isDigit(input.charAt(pos))) pos++;
+            boolean fractional = false;
+            if (peek('.')) {
+                fractional = true;
+                pos++;
+                int digits = pos;
+                while (pos < input.length() && Character.isDigit(input.charAt(pos))) pos++;
+                if (digits == pos) throw error("Expected digits after decimal point");
+            }
+            if (peek('e') || peek('E')) {
+                fractional = true;
+                pos++;
+                if (peek('+') || peek('-')) pos++;
+                int digits = pos;
+                while (pos < input.length() && Character.isDigit(input.charAt(pos))) pos++;
+                if (digits == pos) throw error("Expected exponent digits");
+            }
+            String raw = input.substring(start, pos);
+            try {
+                // Do not use a ternary here: `cond ? double : long` promotes
+                // both branches to double and would box every integer as Double.
+                if (fractional) return Double.parseDouble(raw);
+                return Long.parseLong(raw);
+            } catch (NumberFormatException e) {
+                throw error("Invalid number '" + raw + "'");
+            }
+        }
+
+        private void expectLiteral(String literal) {
+            if (!input.startsWith(literal, pos)) throw error("Expected '" + literal + "'");
+            pos += literal.length();
+        }
+
+        private boolean peek(char c) {
+            return pos < input.length() && input.charAt(pos) == c;
+        }
+
+        private IllegalArgumentException error(String message) {
+            return new IllegalArgumentException(message + " at position " + pos);
+        }
     }
 }

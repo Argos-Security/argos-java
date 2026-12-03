@@ -32,7 +32,11 @@ public class Event {
     public String getEnvironmentId() { return environmentId; }
     public String getTime() { return time; }
     public String getSignal() { return signal; }
-    public String getVerdict() { return signal != null ? signal : (decision != null ? decision.getVerdict() : "unknown"); }
+    public String getVerdict() {
+        if (signal != null && !signal.isEmpty()) return signal;
+        if (decision != null) return decision.getVerdict();
+        return "unknown";
+    }
     public Decision getDecision() { return decision; }
     public Double getAnomalyScore() { return anomalyScore; }
     public Map<String, Object> getPayload() { return payload; }

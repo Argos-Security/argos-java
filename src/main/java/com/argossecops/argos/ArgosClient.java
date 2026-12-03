@@ -16,6 +16,7 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -32,7 +33,8 @@ public class ArgosClient implements AutoCloseable {
     private final CircuitBreaker circuitBreaker;
     private final RetryCalculator retryCalculator;
     
-    private final List<Map<String, Object>> eventQueue = new CopyOnWriteArrayList<>();
+    private final Queue<Map<String, Object>> eventQueue = new ConcurrentLinkedQueue<>();
+    private final AtomicInteger eventQueueSize = new AtomicInteger();
     private final ScheduledExecutorService scheduler;
     
     private final Map<String, CacheEntry> blockCache = new ConcurrentHashMap<>();
@@ -99,6 +101,11 @@ public class ArgosClient implements AutoCloseable {
         return environmentId;
     }
 
+    /** Exposes the effective configuration (used by middleware and tests). */
+    public ArgosConfig getConfig() {
+        return config;
+    }
+
     public Event ingest(Map<String, Object> payload, Map<String, String> metadata) {
         Map<String, Object> packet = preparePacket(payload, metadata);
         MetadataValidator.validateMetadata((Map<String, String>) packet.get("metadata"));
@@ -146,25 +153,33 @@ public class ArgosClient implements AutoCloseable {
             ingest(payload, metadata);
             return;
         }
-        if (eventQueue.size() >= config.getQueueSize()) {
+        while (eventQueueSize.get() >= config.getQueueSize()) {
+            if (eventQueue.poll() == null) {
+                break;
+            }
+            eventQueueSize.decrementAndGet();
             logger.warning("Argos: Event queue full, dropping oldest event");
-            eventQueue.remove(0);
         }
         Map<String, Object> item = new HashMap<>();
         item.put("payload", payload);
         item.put("metadata", metadata);
         eventQueue.add(item);
-        logger.fine("Argos: Event queued (Queue size: " + eventQueue.size() + ")");
+        eventQueueSize.incrementAndGet();
+        logger.fine("Argos: Event queued (Queue size: " + eventQueueSize.get() + ")");
     }
 
     public List<Event> flushQueue() {
         if (eventQueue.isEmpty()) return Collections.emptyList();
 
         List<Map<String, Object>> batch = new ArrayList<>();
-        int count = Math.min(eventQueue.size(), config.getBatchSize());
+        int count = Math.min(eventQueueSize.get(), config.getBatchSize());
         for (int i = 0; i < count; i++) {
-            batch.add(eventQueue.remove(0));
+            Map<String, Object> item = eventQueue.poll();
+            if (item == null) break;
+            eventQueueSize.decrementAndGet();
+            batch.add(item);
         }
+        if (batch.isEmpty()) return Collections.emptyList();
 
         List<Map<String, Object>> payloads = new ArrayList<>();
         List<Map<String, String>> metadata = new ArrayList<>();
@@ -176,8 +191,19 @@ public class ArgosClient implements AutoCloseable {
         try {
             return ingestBatch(payloads, metadata);
         } catch (Exception e) {
-            logger.log(Level.SEVERE, "Argos: Failed to flush queue", e);
+            // Do not lose events on a transient failure: put the batch back so
+            // the next flush (or close()) can retry it. The queue size bound is
+            // enforced by queueEvent(), so re-queueing the same batch is safe.
+            requeue(batch);
+            logger.log(Level.SEVERE, "Argos: Failed to flush queue; events re-queued for retry", e);
             return Collections.emptyList();
+        }
+    }
+
+    private void requeue(List<Map<String, Object>> batch) {
+        for (Map<String, Object> item : batch) {
+            eventQueue.add(item);
+            eventQueueSize.incrementAndGet();
         }
     }
 
@@ -257,10 +283,32 @@ public class ArgosClient implements AutoCloseable {
     }
 
     public List<BlocklistEntry> getBlocklist() {
-        Map<String, Object> response = request("GET", "/api/v1/admin/blocklist", null);
-        // Assuming response is a map with a list, or adjust if API returns list directly
-        // The request method currently returns Map, so we might need to handle this.
-        return Collections.emptyList(); // Placeholder
+        Object response = requestValue("GET", "/api/v1/admin/blocklist", null);
+        List<Object> entries = null;
+
+        if (response instanceof List) {
+            entries = (List<Object>) response;
+        } else if (response instanceof Map) {
+            Map<String, Object> map = (Map<String, Object>) response;
+            for (String key : List.of("entries", "items", "data", "blocklist")) {
+                Object candidate = map.get(key);
+                if (candidate instanceof List) {
+                    entries = (List<Object>) candidate;
+                    break;
+                }
+            }
+        }
+
+        if (entries == null) return Collections.emptyList();
+
+        List<BlocklistEntry> result = new ArrayList<>();
+        for (Object entry : entries) {
+            if (entry instanceof Map) {
+                BlocklistEntry parsed = BlocklistEntry.fromMap((Map<String, Object>) entry);
+                if (parsed != null) result.add(parsed);
+            }
+        }
+        return Collections.unmodifiableList(result);
     }
 
     public BlocklistEntry blockIp(String ip, String environmentId, String reason) {
@@ -307,11 +355,23 @@ public class ArgosClient implements AutoCloseable {
             }
         }
         if (!eventQueue.isEmpty()) {
-            flushQueue();
+            // Best-effort drain. Failures re-queue events, so allow a few
+            // attempts before giving up (bounded; no unbounded blocking).
+            for (int attempt = 0; attempt < 3 && !eventQueue.isEmpty(); attempt++) {
+                flushQueue();
+            }
         }
     }
 
     private Map<String, Object> request(String method, String endpoint, Map<String, Object> body) {
+        Object value = requestValue(method, endpoint, body);
+        if (value instanceof Map) {
+            return (Map<String, Object>) value;
+        }
+        throw new ArgosException("Unexpected non-object JSON response from " + endpoint);
+    }
+
+    private Object requestValue(String method, String endpoint, Map<String, Object> body) {
         if (circuitBreaker.isOpen()) {
             throw new ArgosCircuitOpenException("Circuit breaker is open. Too many recent failures.");
         }
@@ -344,7 +404,10 @@ public class ArgosClient implements AutoCloseable {
                 
                 if (response.statusCode() >= 200 && response.statusCode() < 300) {
                     circuitBreaker.recordSuccess();
-                    return JsonHelper.parseJson(response.body());
+                    String responseBody = response.body();
+                    return responseBody == null || responseBody.isBlank()
+                            ? Collections.emptyMap()
+                            : JsonHelper.parse(responseBody);
                 }
 
                 // Handle 403 as valid security response for ingest

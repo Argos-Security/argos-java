@@ -40,7 +40,7 @@ public class ArgosSpringInterceptor implements HandlerInterceptor {
                 request.getRemoteAddr(),
                 request.getHeader("X-Forwarded-For"),
                 request.getHeader("X-Real-IP"),
-                Collections.emptyList()
+                client.getConfig().getTrustedProxies()
         );
         String userId = request.getHeader(config.getIdentityHeader());
 
