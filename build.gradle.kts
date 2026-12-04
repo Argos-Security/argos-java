@@ -1,6 +1,7 @@
 plugins {
     `java-library`
     `maven-publish`
+    signing
 }
 
 group = "com.argossecops"
@@ -175,5 +176,18 @@ publishing {
                 }
             }
         }
+    }
+}
+
+
+// Central requires every artifact to be signed. The key is read from the
+// environment so a local build without credentials still works. The release
+// workflow supplies GPG_PRIVATE_KEY and GPG_PASSPHRASE from repository secrets.
+signing {
+    val signingKey = System.getenv("GPG_PRIVATE_KEY")
+    val signingPassword = System.getenv("GPG_PASSPHRASE")
+    if (!signingKey.isNullOrBlank()) {
+        useInMemoryPgpKeys(signingKey, signingPassword ?: "")
+        sign(publishing.publications)
     }
 }
