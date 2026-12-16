@@ -10,7 +10,8 @@ your report and we will tell you whether a backport is possible.
 
 Do not open a public issue for a security problem.
 
-Email **support@argossecops.com** with the subject line
+Email **support@argossecops.com** (or the maintainer directly at
+**Mohamedabdullahsalahi@gmail.com**) with the subject line
 `SECURITY: <repository> - <short summary>`.
 
 Include:
