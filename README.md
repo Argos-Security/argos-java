@@ -1,5 +1,6 @@
 # Argos Java SDK
 
+[![CI](https://github.com/Argos-Security/argos-java/actions/workflows/ci.yml/badge.svg)](https://github.com/Argos-Security/argos-java/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 A dependency-free Java SDK for the Argos Security API: real-time event
