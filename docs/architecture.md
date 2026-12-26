@@ -5,12 +5,12 @@
 `argos-java` is a thin, dependency-free client for the Argos Security API plus
 two optional framework adapters. It owns four concerns:
 
-1. **Wire contract** — build `{payload, metadata}`, set the required headers,
+1. **Wire contract** - build `{payload, metadata}`, set the required headers,
    and parse the response into `Event` / `Decision`.
-2. **Event normalisation** — convert ergonomic flat events into the strict v2
+2. **Event normalisation** - convert ergonomic flat events into the strict v2
    shape, or reject invalid input before it reaches the network.
-3. **Resilience** — retry with backoff and a process-local circuit breaker.
-4. **Local acceleration** — a TTL blocklist cache and an asynchronous queue.
+3. **Resilience** - retry with backoff and a process-local circuit breaker.
+4. **Local acceleration** - a TTL blocklist cache and an asynchronous queue.
 
 It deliberately does **not** score events; ML decisions are server-side.
 
@@ -87,7 +87,7 @@ Both adapters follow the same sequence:
 
 1. Skip excluded paths.
 2. Resolve the client IP using trusted proxies (CIDR) and identity header.
-3. `checkAccess` — fail open on transport errors.
+3. `checkAccess` - fail open on transport errors.
 4. `async`: `queueEvent`, set `X-Argos-Verdict: allow`, continue.
 5. `sync`: `ingest`; on `BLOCK` return 403 with `X-Argos-Verdict: BLOCK` and a
    JSON body; otherwise set the verdict header and continue.
@@ -106,9 +106,9 @@ before I/O).
 
 ## Test architecture
 
-- `TestServer` — in-process `com.sun.net.httpserver` fixture recording method,
+- `TestServer` - in-process `com.sun.net.httpserver` fixture recording method,
   path, headers and body.
-- `StrictIngestResponder` — enforces the same required v2 fields and headers as
+- `StrictIngestResponder` - enforces the same required v2 fields and headers as
   the real ingestion parser; returns 400 for invalid requests and 403 with
   `verdict: BLOCK` for blocked events. Success-path ingest tests use it instead
   of a permissive stub.

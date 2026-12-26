@@ -149,7 +149,7 @@ publishing {
                 developers {
                     developer {
                         id.set("mohamedsalahy")
-                        name.set("Mohamed Salahy")
+                        name.set("Mohamed Abdullah Salahi")
                         email.set("salahi@argossecops.com")
                     }
                 }

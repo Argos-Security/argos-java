@@ -4,7 +4,7 @@ All notable changes to `argos-java` are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 semantic versioning.
 
-## [1.1.0] — 2026-12-03
+## [1.1.0] - 2026-12-03
 
 ### Added
 
@@ -45,6 +45,6 @@ semantic versioning.
 - Corrected the README example to include `client_ip`, which the real parser
   requires.
 
-## [1.0.0] — 2026-01-01
+## [1.0.0] - 2026-01-01
 
 - Initial public skeleton (client, models, middleware, core helpers).
