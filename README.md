@@ -15,6 +15,16 @@ the server-side parser requires, or rejected locally with a clear error.
 
 ## Install
 
+> No release is published to Maven Central or GitHub Packages yet (see
+> [docs/limits.md](docs/limits.md)). Until a tagged release is published,
+> build and install the artifact locally:
+
+```bash
+./gradlew publishToMavenLocal
+```
+
+Then depend on it in Maven:
+
 ```xml
 <dependency>
   <groupId>com.argossecops</groupId>
@@ -23,13 +33,11 @@ the server-side parser requires, or rejected locally with a clear error.
 </dependency>
 ```
 
+Or in Kotlin or Gradle:
+
 ```kotlin
 implementation("com.argossecops:argos-java:1.1.0")
 ```
-
-> The artifact is not on Maven Central yet. Releases are published from tags to
-> GitHub Packages (see [docs/limits.md](docs/limits.md) and
-> `.github/workflows/release.yml`).
 
 ## Quick start (verified output)
 
@@ -109,11 +117,11 @@ Normalisation rules:
 
 | Flat input | v2 destination | Default |
 | :--- | :--- | :--- |
-| `event_type`, `type` | `event.type` | **required** — rejected if absent |
+| `event_type`, `type` | `event.type` | **required**, rejected if absent |
 | `method`, `http_method` | `event.method` | `POST` |
 | `path`, `route`, `url` | `event.path` | `/` |
 | `timestamp`, `time` | `event.timestamp` | current instant |
-| `client_ip`, `ip_address`, `ip`, `metadata.client_ip` | `actor.ip` | **required** — rejected if absent |
+| `client_ip`, `ip_address`, `ip`, `metadata.client_ip` | `actor.ip` | **required**, rejected if absent |
 | `user_id`, `userId`, `metadata.externalID` | `actor.user_id` | absent |
 | `user_agent`, `userAgent`, `metadata.userAgent` | `actor.ua` | absent |
 | `body`, `query`, `headers` | `data.*` | empty maps; `body_encoding=json` when a body exists |
